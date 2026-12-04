@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}จัดการผู้ใช้{% endblock %}
+{% block content %}
+<div id="noRight" class="empty-state" hidden></div>
+<div class="users-layout" id="layout" hidden>
+ <section class="card">
+  <div class="card-h"><i data-ic="users"></i><h2>ผู้ใช้ทั้งหมด</h2>
+   <span class="hint">เข้าสู่ระบบด้วยชื่อผู้ใช้ + รหัสผ่าน</span></div>
+  <div class="li ulevel0"><span class="tag">ไม่เข้าสู่ระบบ</span>
+   <div class="grow"><div class="s">สร้างใบเสร็จ / บันทึกรายการได้ แต่เห็นและแก้ไขได้เฉพาะของที่ตัวเองทำในแท็บนั้น (ตอนเปิดระบบล็อก)</div></div></div>
+  <div id="list"></div>
+ </section>
+ <aside class="card" id="form"></aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const ALL=['history_view','bills_view','bills_edit','acc_view','acc_edit','users','lock'];
+const GROUPS=[
+  ['receipt','ใบเสร็จ',['history_view','bills_view','bills_edit']],
+  ['wallet','รายรับ-รายจ่าย (บัญชี)',['acc_view','acc_edit']],
+  ['users','ระบบ',['users','lock']],
+];
+const SHORT={history_view:'ประวัติซ่อม',bills_view:'ยอดเงิน + PDF',bills_edit:'แก้/ลบบิลคนอื่น',acc_view:'ดูบัญชี',acc_edit:'แก้/ลบบัญชีคนอื่น',users:'จัดการผู้ใช้',lock:'เปิด/ปิดล็อก'};
+const PRESETS=[
+  ['ช่าง','ดูประวัติซ่อมทั้งหมด (ไม่เห็นเงิน) · ออกบิลได้ และแก้ไข/ลบบิลที่ตัวเองเพิ่งทำ',['history_view']],
+  ['ดูอย่างเดียว','เห็นทุกอย่าง แต่แก้ไขได้เฉพาะของตัวเอง',['bills_view','acc_view']],
+  ['พนักงานบัญชี','ดูใบเสร็จ + ดูและแก้ไขบัญชีทั้งหมด',['bills_view','acc_view','acc_edit']],
+  ['ควบคุมทั้งหมด','ทำได้ทุกอย่าง รวมถึงจัดการผู้ใช้และระบบล็อก',ALL],
+];
+let names={}, needs={}, users=[], me='', editing=null, sel=new Set();
+
+const expandP=p=>{ const s=new Set(p); for(let i=0;i<3;i++) [...s].forEach(x=>needs[x]&&s.add(needs[x])); return s; };
+const needers=k=>ALL.filter(x=>x!==k&&expandP([x]).has(k));               // permissions that need k
+const levelOf=p=>{ const k=[...expandP(p)].sort().join(); const m=PRESETS.find(x=>[...expandP(x[2])].sort().join()===k); return m?m[0]:(p.length?'กำหนดเอง':'ไม่มีสิทธิ์เพิ่ม'); };
+const summary=p=>GROUPS.map(([,g,ks])=>{ const on=ks.filter(k=>p.includes(k)); return on.length?`<b>${g}:</b> ${on.map(k=>SHORT[k]).join(', ')}`:''; }).filter(Boolean).join(' &nbsp;·&nbsp; ');
+
+async function load(){
+  const r=await fetch('/api/users'), j=await r.json();
+  if(!r.ok){ $('noRight').hidden=false; $('noRight').innerHTML=`${ic('lock')}${esc(j.error)}<br><button class="btn btn-primary" onclick="loginDlg()">${ic('key')} เข้าสู่ระบบ</button>`; return; }
+  $('layout').hidden=false; names=j.names; needs=j.needs; users=j.users; me=j.me;
+  $('list').innerHTML=users.map(u=>`<div class="li"><span class="tag ${u.perms.includes('users')?'admin':'lv'}">${esc(levelOf(u.perms))}</span>
+    <div class="grow"><div class="t">${ic('user')} ${esc(u.name)}${u.id===me?' <span class="muted">(คุณ)</span>':''}</div>
+      <div class="s">${summary(u.perms)||'เหมือนไม่เข้าสู่ระบบ (เห็นเฉพาะของที่ตัวเองทำ)'}</div></div>
+    <div class="acts"><button class="btn btn-ghost btn-sm" data-edit="${u.id}">${ic('edit')} แก้ไข</button>
+      ${u.id===me?'':`<button class="btn btn-danger btn-sm" data-del="${u.id}" data-name="${esc(u.name)}">${ic('trash')} ลบ</button>`}</div></div>`).join('');
+  form();
+}
+function form(){
+  const u=editing||{name:'',perms:[]};
+  const sw=k=>{ const by=needers(k).filter(x=>sel.has(x));   // switched on because another permission needs it
+    return `<label class="switch"><input type="checkbox" data-perm="${k}" ${sel.has(k)?'checked':''} ${by.length?'disabled':''}><span class="track"></span>
+      <span>${esc(names[k])}${by.length?`<small>เปิดอัตโนมัติ เพราะ “${esc(SHORT[by[0]])}” ต้องใช้</small>`:''}</span></label>`; };
+  $('form').innerHTML=`<div class="sec-t" style="margin-top:0">${ic(editing?'edit':'plus')} ${editing?'แก้ไขผู้ใช้: '+esc(u.name):'เพิ่มผู้ใช้ใหม่'}</div>
+    <label class="field">ชื่อผู้ใช้ (ใช้ตอนเข้าสู่ระบบ)<input id="u_name" value="${esc(u.name)}" autocomplete="off"></label>
+    <label class="field">${editing?'รหัสผ่านใหม่ (เว้นว่าง = ใช้รหัสเดิม)':'รหัสผ่าน (อย่างน้อย 4 ตัว)'}<input id="u_pw" autocomplete="off"></label>
+    <div class="sec-t">เลือกระดับสิทธิ์</div>
+    <div class="presets">${PRESETS.map((p,i)=>`<button type="button" class="preset ${levelOf([...sel])===p[0]?'on':''}" data-preset="${i}"><b>${p[0]}</b><small>${p[1]}</small></button>`).join('')}</div>
+    <div class="sec-t">หรือเลือกเองทีละข้อ</div>
+    <div class="perm-base">${ic('plus')} ทุกคนสร้างใบเสร็จ / บันทึกรายรับ-รายจ่ายได้เสมอ และแก้ไข/ลบของที่ตัวเองเพิ่งทำได้</div>
+    ${GROUPS.map(([icon,g,ks])=>`<div class="perm-group"><div class="perm-gh">${ic(icon)} ${g}</div>${ks.map(sw).join('')}</div>`).join('')}
+    <div class="form-actions"><button class="btn btn-primary" id="save">${editing?'บันทึกการแก้ไข':'เพิ่มผู้ใช้'}</button>${editing?'<button class="btn btn-ghost" id="cancel">ยกเลิก</button>':''}</div>`;
+}
+document.addEventListener('click',async e=>{
+  const el=e.target.closest('[data-edit],[data-del],[data-preset],#save,#cancel'); if(!el) return;
+  const keep=()=>({name:$('u_name').value,pw:$('u_pw').value});
+  const restore=v=>{ $('u_name').value=v.name; $('u_pw').value=v.pw; };
+  if(el.dataset.edit){ editing=users.find(u=>u.id===el.dataset.edit); sel=new Set(editing.perms); return form(); }
+  if(el.dataset.preset){ const v=keep(); sel=expandP(PRESETS[el.dataset.preset][2]); form(); return restore(v); }
+  if(el.id==='cancel'){ editing=null; sel=new Set(); return form(); }
+  if(el.dataset.del){
+    if(!confirm(`ลบผู้ใช้ ${el.dataset.name}?`)) return;
+    const r=await fetch('/api/users/'+el.dataset.del,{method:'DELETE'}); if(!r.ok) return toast((await r.json()).error,'err');
+    toast('ลบผู้ใช้แล้ว'); return load();
+  }
+  if(el.id==='save'){
+    const body={id:editing?editing.id:'',name:$('u_name').value,pw:$('u_pw').value,perms:[...sel]};
+    const r=await fetch('/api/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!r.ok) return toast((await r.json()).error,'err');
+    toast(editing?'บันทึกแล้ว':'เพิ่มผู้ใช้แล้ว','ok'); editing=null; sel=new Set(); load();
+  }
+});
+document.addEventListener('change',e=>{
+  const k=e.target.dataset.perm; if(!k) return;
+  const v={name:$('u_name').value,pw:$('u_pw').value};
+  if(e.target.checked) sel=expandP([...sel,k]);                       // also switch on what it needs
+  else { sel.delete(k); needers(k).forEach(x=>sel.delete(x)); }        // and off what needs it
+  form(); $('u_name').value=v.name; $('u_pw').value=v.pw;
+});
+load();
+</script>
+{% endblock %}

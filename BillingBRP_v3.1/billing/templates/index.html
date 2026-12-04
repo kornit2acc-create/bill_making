@@ -1,0 +1,278 @@
+{% extends "base.html" %}
+{% block title %}ออกใบเสร็จ{% endblock %}
+{% block bodyclass %}p-bill{% endblock %}
+{% block content %}
+<div id="editBanner" class="banner" hidden></div>
+<div class="bill-layout">
+ <div>
+  <section class="card sec-blue">
+   <header class="card-h"><i data-ic="user"></i><h2>ข้อมูลลูกค้า</h2></header>
+   <div class="grid">
+    <label class="field">ชื่อลูกค้า <input id="customer" placeholder="ชื่อ - นามสกุล / บริษัท"></label>
+    <label class="field">เลขประจำตัวผู้เสียภาษี <input id="tax_id"></label>
+    <label class="field wide">ที่อยู่ <input id="address"></label>
+    <label class="field">อ้างอิงใบเสนอราคา <input id="ref_quote"></label>
+    <label class="field">อ้างอิงใบแจ้งซ่อม <input id="ref_repair"></label>
+   </div>
+  </section>
+
+  <section class="card sec-teal">
+   <header class="card-h"><i data-ic="car"></i><h2>ข้อมูลรถ</h2><span class="hint">ไฟล์ PDF จะตั้งชื่อตามเลขทะเบียน</span></header>
+   <div class="grid">
+    <label class="field">เลขทะเบียน <input id="plate" placeholder="เช่น กม 6529" style="font-weight:800;font-size:19px"></label>
+    <label class="field">ยี่ห้อ <input id="brand"></label>
+    <label class="field">รุ่น <input id="model"></label>
+    <label class="field">สี <input id="color"></label>
+    <label class="field">หมายเลขเครื่อง <input id="engine_no"></label>
+    <label class="field">หมายเลขตัวถัง <input id="chassis_no"></label>
+    <label class="field">เลขกิโลเมตร <input id="mileage"></label>
+   </div>
+  </section>
+
+  <section class="card sec-orange">
+   <header class="card-h"><i data-ic="list"></i><h2>รายการ</h2><span class="hint">พิมพ์ 4 ตัวอักษรขึ้นไปจะมีคำแนะนำ · ลาก ⠿ เพื่อเรียงลำดับ</span></header>
+   <div id="cats"></div>
+   <button class="btn btn-ghost" id="addCat" type="button">+ เพิ่มหมวดหมู่</button>
+  </section>
+ </div>
+
+ <aside><section class="card sticky sec-violet">
+  <header class="card-h"><i data-ic="receipt"></i><h2>สรุปใบเสร็จ</h2></header>
+  <div class="side-fields">
+   <label class="field">เลขที่ใบเสร็จ <input id="bill_no" placeholder="อัตโนมัติ"></label>
+   <label class="field">วันที่ <input type="date" id="date"></label>
+  </div>
+  <label class="switch"><input type="checkbox" id="useCat"><span class="track"></span>
+   <span>แยกหมวดหมู่<small>ขึ้นหน้าใหม่ทุกหมวด</small></span></label>
+  <label class="switch"><input type="checkbox" id="vat"><span class="track"></span>
+   <span>คิดภาษีมูลค่าเพิ่ม {{ vat_rate }}%<small>บวกเพิ่มจากยอดรวม</small></span></label>
+  <label class="switch"><input type="checkbox" id="paid" checked><span class="track"></span>
+   <span>ชำระเงินแล้ว<small>ปิดไว้ถ้าลูกค้ายังไม่จ่าย (จะแสดงเป็นสีเทา "ยังไม่ชำระ" ในบัญชี)</small></span></label>
+  <div class="divider"></div>
+  <div id="totals" class="totals"></div>
+  <button id="go" class="btn btn-primary btn-lg btn-block" type="button"></button>
+  <div id="msg" class="result"></div>
+ </section></aside>
+</div>
+<div id="sug" class="sug"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const VAT={{ vat_rate }};
+const editNo=new URLSearchParams(location.search).get('edit');
+const FIELDS=['bill_no','date','ref_quote','ref_repair','customer','tax_id','address','plate','brand','model','color','engine_no','chassis_no','mileage'];
+let cats=[{name:'',items:[{desc:'',qty:1,price:''}]}];
+const amt=i=>Math.round((+i.qty||0)*(+i.price||0)*100)/100;
+const emptyItem=()=>({desc:'',qty:1,price:''});
+const goLabel=()=>$('go').innerHTML=ic('file')+(editNo?' บันทึกการแก้ไข (PDF)':' สร้างใบเสร็จ PDF');
+
+function render(){
+  const uc=$('useCat').checked; $('addCat').hidden=!uc;
+  $('cats').innerHTML='';
+  cats.forEach((c,ci)=>{
+    c.uid??=uid(); c.items.forEach(x=>x.uid??=uid());
+    const d=document.createElement('div'); d.className=uc?'cat boxed':'cat';
+    let h='';
+    if(uc){ d.dataset.catbox=ci; d.dataset.cuid=c.uid; if(drag&&drag.t==='cat'&&drag.uid===c.uid) d.classList.add('ph');
+      h=`<div class="cat-h"><span class="grip" data-grip="cat" title="กดค้างแล้วลากเพื่อเรียงหมวด">⠿ ลาก</span>
+        <input class="cat-name" placeholder="ชื่อหมวดหมู่ เช่น รายการซ่อม" value="${esc(c.name)}" data-c="${ci}" data-f="name">
+        <button class="btn btn-danger btn-sm" data-delcat="${ci}" type="button">${ic('trash')} ลบหมวด</button></div>`; }
+    h+=`<table class="items"><thead><tr><th class="c-no">ลำดับ</th><th>รายการ</th><th class="c-qty">จำนวน</th><th class="c-price">ราคา/หน่วย</th><th class="c-amt">จำนวนเงิน</th><th class="c-del"></th></tr></thead><tbody>`+
+      c.items.map((i,ii)=>`<tr data-row="${ci},${ii}" data-uid="${i.uid}" class="${drag&&drag.t==='row'&&drag.uid===i.uid?'ph':''}">
+        <td class="c-no"><span class="grip" data-grip="row" title="กดค้างแล้วลากเพื่อเรียงลำดับ">⠿</span><span class="no">${ii+1}</span></td>
+        <td><input autocomplete="off" placeholder="พิมพ์ชื่อรายการ…" value="${esc(i.desc)}" data-c="${ci}" data-i="${ii}" data-f="desc"></td>
+        <td class="c-qty"><input type="number" step="any" min="0" value="${i.qty}" data-c="${ci}" data-i="${ii}" data-f="qty"></td>
+        <td class="c-price"><input type="number" step="any" min="0" placeholder="0.00" value="${i.price}" data-c="${ci}" data-i="${ii}" data-f="price"></td>
+        <td class="c-amt" id="a${ci}_${ii}">${fmt(amt(i))}</td>
+        <td class="c-del"><button class="btn-icon danger" data-del="${ci},${ii}" type="button" title="ลบรายการนี้">×</button></td></tr>`).join('')+
+      `</tbody></table><button class="btn add-row" data-add="${ci}" type="button">+ เพิ่มรายการ</button>`;
+    d.innerHTML=h; $('cats').appendChild(d);
+  });
+  totals();
+}
+function totals(){
+  const sub=cats.reduce((s,c)=>s+c.items.reduce((t,i)=>t+amt(i),0),0);
+  const v=$('vat').checked?Math.round(sub*VAT)/100:0;
+  $('totals').innerHTML=`<div class="row"><span>รวมเป็นเงิน</span><b>${fmt(sub)}</b></div>`+
+    ($('vat').checked?`<div class="row"><span>ภาษีมูลค่าเพิ่ม ${VAT}%</span><b>${fmt(v)}</b></div>`:'')+
+    `<div class="grand"><small>จำนวนเงินทั้งสิ้น</small><b>฿${fmt(sub+v)}</b></div>`;
+}
+
+// ---- suggestions (Thai word prediction, from 4 characters) ----
+let sugList=[], sugIdx=-1, sugInput=null, sugSeq=0;
+const sug=$('sug');
+function hideSug(){sug.style.display='none';sugList=[];sugIdx=-1;}
+function showSug(){
+  if(!sugList.length) return hideSug();
+  const r=sugInput.getBoundingClientRect(), q=sugInput.value.trim();
+  sug.style.left=r.left+scrollX+'px'; sug.style.top=r.bottom+scrollY+4+'px'; sug.style.minWidth=r.width+'px';
+  sug.innerHTML=sugList.map((s,k)=>`<div data-k="${k}" class="${k===sugIdx?'on':''}"><span>${hl(s.desc,q)}</span><small>${s.price?'฿'+fmt(s.price):''}</small></div>`).join('');
+  sug.style.display='block';
+}
+function pick(k){
+  const s=sugList[k], t=sugInput.dataset, it=cats[t.c].items[t.i], tr=sugInput.closest('tr');
+  it.desc=s.desc; sugInput.value=s.desc;
+  if(!it.price && s.price){it.price=s.price; tr.querySelector('[data-f=price]').value=s.price;}
+  $(`a${t.c}_${t.i}`).textContent=fmt(amt(it)); totals(); hideSug();
+  tr.querySelector('[data-f=qty]').focus();
+}
+// every keystroke: instantly narrow the visible list, then refresh from the server (late answers are ignored)
+function lookup(inp){
+  const q=inp.value.trim(); sugInput=inp;
+  if([...q].length<4) return hideSug();
+  if(sugList.length){
+    sugList=sugList.filter(s=>s.desc.toLowerCase().includes(q.toLowerCase()));
+    sugIdx=sugList.length?Math.min(Math.max(sugIdx,0),sugList.length-1):-1; showSug();
+  }
+  const my=++sugSeq;
+  fetch('/api/suggest?q='+encodeURIComponent(q)).then(r=>r.json()).then(r=>{
+    if(my!==sugSeq||inp.value.trim()!==q) return;
+    sugList=r; sugIdx=r.length?0:-1; showSug();
+  });
+}
+sug.addEventListener('mousedown',e=>{const d=e.target.closest('div[data-k]'); if(d){e.preventDefault();pick(+d.dataset.k);}});
+$('cats').addEventListener('keydown',e=>{
+  if(sug.style.display!=='block'||e.target!==sugInput) return;
+  if(e.key==='ArrowDown'){sugIdx=(sugIdx+1)%sugList.length;showSug();e.preventDefault();}
+  else if(e.key==='ArrowUp'){sugIdx=(sugIdx-1+sugList.length)%sugList.length;showSug();e.preventDefault();}
+  else if(e.key==='Enter'||e.key==='Tab'){ if(sugIdx>=0){e.preventDefault();pick(sugIdx);} }
+  else if(e.key==='Escape') hideSug();
+});
+$('cats').addEventListener('focusout',()=>setTimeout(hideSug,150));
+
+$('cats').addEventListener('input',e=>{
+  const t=e.target.dataset; if(!t.f) return;
+  const c=cats[t.c]; if(t.i===undefined) c[t.f]=e.target.value; else c.items[t.i][t.f]=e.target.value;
+  if(t.i!==undefined) $(`a${t.c}_${t.i}`).textContent=fmt(amt(c.items[t.i])); totals();
+  if(t.f==='desc') lookup(e.target);
+});
+$('cats').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b) return; const d=b.dataset;
+  if(d.add!==undefined){
+    cats[d.add].items.push(emptyItem()); render();
+    const ins=$('cats').querySelectorAll(`[data-c="${d.add}"][data-f=desc]`); ins[ins.length-1].focus(); return;
+  }
+  if(d.del){const [c,i]=d.del.split(','); cats[c].items.splice(i,1); if(!cats[c].items.length) cats[c].items.push(emptyItem());}
+  else if(d.delcat!==undefined){cats.splice(d.delcat,1); if(!cats.length) cats.push({name:'',items:[emptyItem()]});}
+  else return;
+  render();
+});
+
+// ---- drag & drop with a bit of physics: grab a ⠿ handle; the row lifts and tilts with your speed,
+// the others slide aside with a springy bounce, and on release it settles into its slot ----
+let uidc=0, drag=null;
+const SPRING='cubic-bezier(.34,1.56,.64,1)';
+const uid=()=>++uidc;
+function flip(kind,change){ // animate rows (kind 'uid') or categories (kind 'cuid') from old to new position
+  const key=e=>kind+e.dataset[kind];
+  const els=()=>[...document.querySelectorAll(`#cats [data-${kind}]`)];
+  const before=new Map(els().map(e=>[key(e),e.getBoundingClientRect()]));
+  change(); render();
+  els().forEach(e=>{
+    const b=before.get(key(e)); if(!b) return;
+    const a=e.getBoundingClientRect(), dx=b.left-a.left, dy=b.top-a.top; if(!dx&&!dy) return;
+    e.style.transition='none'; e.style.transform=`translate(${dx}px,${dy}px)`; e.getBoundingClientRect();
+    e.style.transition=`transform .32s ${SPRING}`; e.style.transform='';
+  });
+}
+function findItem(u){ for(let c=0;c<cats.length;c++){const i=cats[c].items.findIndex(x=>x.uid===u); if(i>=0) return {c,i};} }
+function pickTarget(list,y,curPos){ // element under the pointer, accepted once the pointer passes its midpoint
+  const hit=list.find(el=>{const r=el.getBoundingClientRect(); return y>=r.top&&y<=r.bottom;});
+  if(!hit) return null;
+  const pos=list.indexOf(hit); if(pos===curPos) return null;
+  const r=hit.getBoundingClientRect(), mid=r.top+r.height/2;
+  return (pos>curPos?y>mid:y<mid)?hit:null;
+}
+function retarget(){
+  const d=drag;
+  if(d.t==='row'){
+    const rows=[...document.querySelectorAll('#cats tr[data-row]')];
+    const hit=pickTarget(rows,d.y,rows.findIndex(r=>+r.dataset.uid===d.uid)); if(!hit) return;
+    const [c2,i2]=hit.dataset.row.split(',').map(Number);
+    flip('uid',()=>{const cur=findItem(d.uid); const [it]=cats[cur.c].items.splice(cur.i,1);
+      cats[c2].items.splice(i2,0,it); if(!cats[cur.c].items.length) cats[cur.c].items.push(emptyItem());});
+  } else {
+    const boxes=[...document.querySelectorAll('#cats [data-catbox]')];
+    const hit=pickTarget(boxes,d.y,boxes.findIndex(b=>+b.dataset.cuid===d.uid)); if(!hit) return;
+    const idx=+hit.dataset.catbox;
+    flip('cuid',()=>{const cur=cats.findIndex(c=>c.uid===d.uid); const [c]=cats.splice(cur,1); cats.splice(idx,0,c);});
+  }
+}
+function tick(){
+  const d=drag; if(!d||d.done) return;
+  d.vx*=0.8; d.tilt+=(Math.max(-9,Math.min(9,d.vx*0.7))-d.tilt)*0.2;
+  d.ghost.style.transform=`rotate(${d.tilt}deg) scale(1.03)`;
+  if(d.y<90||d.y>innerHeight-70){scrollBy(0,d.y<90?-14:14); retarget();}
+  requestAnimationFrame(tick);
+}
+function onMove(e){
+  const d=drag; d.vx=e.clientX-d.x; d.x=e.clientX; d.y=e.clientY;
+  d.ghost.style.left=(d.x-d.offX)+'px'; d.ghost.style.top=(d.y-d.offY)+'px'; retarget();
+}
+function onUp(){
+  const d=drag; d.done=true;
+  removeEventListener('pointermove',onMove); removeEventListener('pointerup',onUp); removeEventListener('pointercancel',onUp);
+  const ph=document.querySelector('#cats .ph'), g=d.ghost;
+  if(ph){const r=ph.getBoundingClientRect();
+    g.style.transition=`left .3s ${SPRING}, top .3s ${SPRING}, transform .3s ${SPRING}, box-shadow .3s`;
+    g.style.left=r.left+'px'; g.style.top=r.top+'px'; g.style.transform='rotate(0deg) scale(1)'; g.style.boxShadow='0 1px 3px #0004';}
+  setTimeout(()=>{g.remove(); drag=null; render();},320);
+}
+$('cats').addEventListener('pointerdown',e=>{
+  const g=e.target.closest('[data-grip]'); if(!g||drag||e.button) return; e.preventDefault();
+  const row=g.dataset.grip==='row', el=row?g.closest('tr'):g.closest('[data-catbox]'), rect=el.getBoundingClientRect();
+  let u, label;
+  if(row){const [c,i]=el.dataset.row.split(',').map(Number), it=cats[c].items[i]; u=it.uid;
+    label=`⠿ ${esc(it.desc)||'(ว่าง)'} <small>— ${esc(it.qty||0)} × ${esc(it.price||0)} = ${fmt(amt(it))}</small>`;}
+  else {const c=cats[+el.dataset.catbox]; u=c.uid; label=`⠿ ${esc(c.name)||'หมวดหมู่'} <small>(${c.items.length} รายการ)</small>`;}
+  const ghost=document.createElement('div'); ghost.className='ghost'; ghost.innerHTML=label;
+  ghost.style.cssText=`left:${rect.left}px;top:${rect.top}px;width:${Math.min(rect.width,640)}px`;
+  document.body.appendChild(ghost);
+  drag={t:row?'row':'cat',uid:u,x:e.clientX,y:e.clientY,offX:e.clientX-rect.left,offY:row?e.clientY-rect.top:Math.min(e.clientY-rect.top,22),vx:0,tilt:0,ghost};
+  el.classList.add('ph');
+  addEventListener('pointermove',onMove); addEventListener('pointerup',onUp); addEventListener('pointercancel',onUp);
+  requestAnimationFrame(tick);
+});
+
+$('addCat').onclick=()=>{cats.push({name:'',items:[emptyItem()]});render();};
+$('useCat').onchange=()=>{ if(!$('useCat').checked && cats.length>1) cats=[{name:'',items:cats.flatMap(c=>c.items)}]; render(); };
+$('vat').onchange=totals;
+
+async function refreshNo(){ if($('bill_no').dataset.manual) return;
+  const r=await (await fetch('/api/next_no?date='+$('date').value)).json(); $('bill_no').value=r.bill_no; }
+$('bill_no').oninput=()=>$('bill_no').dataset.manual=$('bill_no').value?'1':'';
+$('date').onchange=refreshNo;
+
+$('go').onclick=async()=>{
+  const go=$('go'), m=$('msg'); go.disabled=true; m.innerHTML='';
+  const body={use_category:$('useCat').checked,vat:$('vat').checked,paid:$('paid').checked,categories:cats};
+  FIELDS.forEach(k=>body[k]=$(k).value);
+  try{
+    const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json();
+    if(!r.ok){m.innerHTML=`<div class="err">${esc(j.error)}</div>`; toast(j.error,'err'); return;}
+    m.innerHTML=`<div class="ok">✓ บันทึกแล้ว: ${esc(j.file)}<span>${j.pages} หน้า · ยอดรวม ฿${fmt(j.total)} · เลขที่ ${esc(j.bill_no)}</span>
+      <a class="btn btn-ghost btn-sm" target="_blank" href="${pdfUrl(j.file)}">${ic('file')} เปิด PDF อีกครั้ง</a></div>`;
+    toast('สร้างใบเสร็จเรียบร้อยแล้ว','ok');
+    window.open(pdfUrl(j.file),'_blank');
+    if(!editNo){ $('bill_no').dataset.manual=''; refreshNo(); }
+  } finally { go.disabled=false; }
+};
+
+goLabel();
+$('date').value=new Date().toLocaleDateString('sv');
+render();
+if(!editNo) refreshNo();
+else fetch('/api/bill/'+encodeURIComponent(editNo)).then(r=>r.json()).then(f=>{ // re-open a saved bill
+  if(f.error){toast(f.error,'err');return;}
+  FIELDS.forEach(k=>$(k).value=f[k]||'');
+  $('bill_no').dataset.manual='1';
+  $('useCat').checked=!!f.use_category; $('vat').checked=!!f.vat; $('paid').checked=f.paid!==false;   // older bills: paid
+  if(f.categories.length) cats=f.categories;
+  render();
+  const b=$('editBanner'); b.hidden=false;
+  b.innerHTML=`${ic('edit')}<span>กำลังแก้ไขใบเสร็จเลขที่ ${esc(f.bill_no)} — กดปุ่มบันทึกเพื่อแทนที่ของเดิม</span><a class="btn btn-ghost btn-sm" href="/">ยกเลิกการแก้ไข</a>`;
+});
+</script>
+{% endblock %}

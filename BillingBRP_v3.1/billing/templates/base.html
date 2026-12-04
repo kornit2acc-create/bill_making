@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}{% endblock %} – {{ shop }}</title>
+<link rel="icon" href="/logo.png">
+<link rel="stylesheet" href="/static/app.css?v={{ version|urlencode }}">
+<script src="/static/common.js?v={{ version|urlencode }}"></script>
+</head><body class="{% block bodyclass %}{% endblock %}">
+<header class="topbar"><div class="topbar-in">
+  <a class="brand" href="/"><span class="logo"><img src="/logo.png" alt="{{ shop }}"></span>
+    <span class="brand-t">{{ shop }}<small>ระบบใบเสร็จและบัญชี</small></span></a>
+  <nav class="tabs">
+    <a href="/" class="tab {{ 'on' if active == 'bill' }}"><i data-ic="receipt"></i><span>ออกใบเสร็จ</span></a>
+    <a href="/accounting" class="tab {{ 'on' if active == 'acc' }}"><i data-ic="calendar"></i><span>บัญชีรายรับ-รายจ่าย</span></a>
+    <a href="/search" class="tab {{ 'on' if active == 'search' }}"><i data-ic="search"></i><span>ค้นหา</span></a>
+    <a href="/users" id="usersTab" class="tab tab-admin {{ 'on' if active == 'users' }}" hidden><i data-ic="users"></i><span>ผู้ใช้</span></a>
+  </nav>
+  <div id="authBox" class="authbox"></div>
+  <div class="pick-wrap"><button id="pickBtn" class="btn btn-ghost" type="button" title="เปลี่ยนสีพื้นหลัง (ชั่วคราว)"></button></div>
+  <button id="themeBtn" class="btn btn-ghost theme" type="button"></button>
+</div></header>
+<main class="page">{% block content %}{% endblock %}</main>
+<footer class="foot">เวอร์ชัน {{ version }} · ข้อมูลทั้งหมดเก็บอยู่ในโฟลเดอร์ <b>backup</b> 
+  <button type="button" id="dataBtn" class="foot-link">ดูที่เก็บข้อมูลและวิธีกู้คืน</button></footer>
+<div id="toast"></div>
+{% block scripts %}{% endblock %}
+</body></html>

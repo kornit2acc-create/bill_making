@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}ค้นหาใบเสร็จ{% endblock %}
+{% block content %}
+<section class="search-hero">
+ <h1>ค้นหาใบเสร็จ</h1>
+ <p>พิมพ์ชื่อลูกค้า เลขทะเบียนรถ หรือเลขที่ใบเสร็จ</p>
+ <div class="searchbox">
+  <i data-ic="search"></i>
+  <input id="q" autofocus autocomplete="off" placeholder="เช่น กม 6529 หรือ สมชาย">
+  <button id="clear" class="btn-icon" type="button" title="ล้างคำค้นหา" hidden>×</button>
+ </div>
+</section>
+<div id="summary" class="summary"></div>
+<div id="results" class="results"></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const q=$('q');
+let seq=0, timer=0;
+
+function run(){
+  const v=q.value.trim(); $('clear').hidden=!v;
+  history.replaceState(null,'',v?'?q='+encodeURIComponent(v):location.pathname);
+  const my=++seq;
+  fetch('/api/search?q='+encodeURIComponent(v)).then(r=>r.json()).then(list=>{ if(my===seq) show(v,list); });
+}
+let LIM=false, NOMONEY=false; AUTH.then(a=>{LIM=a.limited.history; NOMONEY=a.limited.bills&&!LIM; run();});
+const HID='<span class="hidden-money">ซ่อน</span>';
+function show(v,list){
+  const part=LIM?`<span class="chip partial">${ic('eyeoff')} ค้นหาเฉพาะใบเสร็จที่สร้างในแท็บนี้</span>`
+    :NOMONEY?`<span class="chip partial">${ic('eyeoff')} ประวัติการซ่อม — ไม่แสดงจำนวนเงิน</span>`:'';
+  if(!list.length){
+    $('summary').innerHTML=part;
+    $('results').innerHTML=`<div class="empty-state">${ic('search')}${v?`ไม่พบใบเสร็จที่ตรงกับ “${esc(v)}”`:(LIM?'คุณยังไม่ได้สร้างใบเสร็จในแท็บนี้':'ยังไม่มีใบเสร็จ')}</div>`;
+    return;
+  }
+  const sum=list.reduce((s,b)=>s+(b.total||0),0), cars=new Set(list.map(b=>b.plate).filter(Boolean)).size;
+  $('summary').innerHTML=part+(v
+    ?`<span class="chip">พบ <b>${list.length}</b> ใบเสร็จ</span>${NOMONEY?'':`<span class="chip">ยอดรวม <b>฿${fmt(sum)}</b></span>`}
+      <span class="chip">รถ <b>${cars}</b> คัน</span><span class="chip">ล่าสุด <b>${thDate(list[0].date)}</b></span>`
+    :`<span class="chip">ใบเสร็จล่าสุด <b>${list.length}</b> ใบ</span>`);
+  $('results').innerHTML=list.map(b=>`<article class="res ${b.paid===false?'unpaid':''}">
+    <div class="res-main">
+      <span class="plate ${b.plate?'':'none'}">${b.plate?hl(b.plate,v):'ไม่มีทะเบียน'}</span>
+      <div><div class="res-name">${b.customer?hl(b.customer,v):'<span class="muted">ไม่ระบุชื่อ</span>'}</div>
+        <div class="res-meta"><span>${ic('calendar')} ${thDate(b.date)}</span><span>เลขที่ ${hl(b.bill_no,v)}</span><span>${b.items.length} รายการ</span></div></div>
+      <div class="res-total">${b.total===null?`${HID}<small>ไม่แสดงจำนวนเงิน</small>`:`฿${fmt(b.total)}<small>${b.vat?'รวม VAT แล้ว':'ไม่มี VAT'}</small>${payPill(b.paid,'bill:'+b.bill_no,b.can_edit)}`}</div>
+      <div class="res-actions">
+        ${b.pdf?`<a class="btn btn-primary btn-sm" target="_blank" href="${pdfUrl(b.pdf)}">${ic('file')} เปิด PDF</a>`:''}
+        ${b.can_edit?`<a class="btn btn-ghost btn-sm" href="/?edit=${encodeURIComponent(b.bill_no)}">${ic('edit')} แก้ไข</a>
+        <button class="btn btn-danger btn-sm" type="button" data-delbill="${esc(b.bill_no)}" data-plate="${esc(b.plate||b.bill_no)}">${ic('trash')} ลบ</button>`:''}
+        <button class="btn-icon chev" type="button" title="ดูรายการ">${ic('chevron')}</button>
+      </div>
+    </div>
+    <div class="res-items"><table class="tbl"><thead><tr><th>รายการ</th><th class="r">จำนวน</th><th class="r">ราคา/หน่วย</th><th class="r">จำนวนเงิน</th></tr></thead><tbody>`+
+      b.items.map(i=>`<tr><td>${i.category?`<span class="catchip">${esc(i.category)}</span>`:''}${esc(i.desc)}</td>
+        <td class="r">${esc(i.qty)}</td><td class="r">${i.price===null?HID:fmt(i.price)}</td><td class="r"><b>${i.amount===null?HID:fmt(i.amount)}</b></td></tr>`).join('')+
+    `</tbody></table></div></article>`).join('');
+}
+
+q.addEventListener('input',()=>{clearTimeout(timer); timer=setTimeout(run,120);});
+document.addEventListener('paid-changed',run);   // a status pill was clicked (common.js)
+q.addEventListener('keydown',e=>{ if(e.key==='Escape'){q.value=''; run();} });
+$('clear').onclick=()=>{q.value=''; q.focus(); run();};
+$('results').addEventListener('click',async e=>{
+  const del=e.target.closest('[data-delbill]');
+  if(del){
+    if(!confirm(`ลบใบเสร็จ ${del.dataset.plate} (เลขที่ ${del.dataset.delbill}) ?\nไฟล์ PDF จะถูกย้ายไปที่โฟลเดอร์ backup/trash`)) return;
+    await fetch('/api/bill/'+encodeURIComponent(del.dataset.delbill),{method:'DELETE'}); toast('ลบใบเสร็จแล้ว'); return run();
+  }
+  if(e.target.closest('a,button:not(.chev)')) return;           // links/buttons do their own job
+  const card=e.target.closest('.res'); if(card) card.classList.toggle('open');   // click a card to show its items
+});
+q.value=new URLSearchParams(location.search).get('q')||'';
+</script>
+{% endblock %}

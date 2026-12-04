@@ -1,0 +1,319 @@
+{% extends "base.html" %}
+{% block title %}บัญชีรายรับ-รายจ่าย{% endblock %}
+{% block content %}
+<section class="card toolbar">
+ <div class="month-nav" id="nav">
+  <button class="btn-icon" id="prev" type="button" title="ก่อนหน้า">‹</button>
+  <h2 id="title"></h2>
+  <button class="btn-icon" id="next" type="button" title="ถัดไป">›</button>
+  <button class="btn btn-ghost" id="today" type="button">วันนี้</button>
+ </div>
+ <div class="range" id="range" hidden>
+  <label class="field">ตั้งแต่<input type="date" id="rFrom"></label>
+  <label class="field">ถึง<input type="date" id="rTo"></label>
+  <div class="quick">
+   <button class="btn btn-ghost btn-sm" type="button" data-q="m0">เดือนนี้</button>
+   <button class="btn btn-ghost btn-sm" type="button" data-q="m1">เดือนที่แล้ว</button>
+   <button class="btn btn-ghost btn-sm" type="button" data-q="m3">3 เดือนล่าสุด</button>
+   <button class="btn btn-ghost btn-sm" type="button" data-q="y0">ปีนี้</button>
+   <button class="btn btn-ghost btn-sm" type="button" data-q="y1">ปีที่แล้ว</button>
+  </div>
+ </div>
+ <div class="seg"><button id="vMonth" type="button"><i data-ic="calendar"></i> ปฏิทินรายเดือน</button><button id="vCat" type="button"><i data-ic="wallet"></i> สรุป + กราฟ + หมวด</button></div>
+</section>
+<div class="kpis" id="cards"></div>
+<div class="acc-layout" id="layout">
+ <div class="acc-main">
+  <section class="card" id="main"></section>
+  <section class="card" id="dayList"></section>
+ </div>
+ <aside class="card" id="side"></aside>
+</div>
+<div id="tip" class="chart-tip" hidden></div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const DOW=['อา','จ','อ','พ','พฤ','ศ','ส'];
+const WD=['วันอาทิตย์','วันจันทร์','วันอังคาร','วันพุธ','วันพฤหัสบดี','วันศุกร์','วันเสาร์'];
+const short=n=>Math.abs(n)>=100000?(n/1000).toLocaleString('en-US',{maximumFractionDigits:0})+'k':n.toLocaleString('en-US',{maximumFractionDigits:0});
+const unpaidNote=v=>v>0?`<span class="unp-note">${ic('clock')} ยังไม่ชำระ ฿${fmt(v)}</span>`:'';
+
+let view=new URLSearchParams(location.search).get('view')||'month', cur=new Date(); cur.setDate(1);
+let sel=iso(new Date()), cats={income:[],expense:[]}, editing=null, formType='expense';
+
+async function load(){
+  if(view!=='month') view='cat';
+  $('vMonth').classList.toggle('on',view==='month'); $('vCat').classList.toggle('on',view==='cat');
+  $('nav').hidden=view==='cat'; $('range').hidden=view!=='cat';
+  $('layout').classList.toggle('wide',view==='cat');          // the category summary uses the full width
+  $('dayList').hidden=view!=='month';
+  if(view==='month') await loadMonth(); else return loadCat();
+  loadDay();
+}
+
+// ---- KPI cards (unpaid income is shown in grey under the amount) ----
+function cards(t,label){
+  const L=LIM||{}, part=on=>on?'<em class="partial">เฉพาะของคุณ</em>':'';
+  const sub=(v,txt)=>v>0?`<span class="kpi-sub">${txt} ฿${fmt(v)}</span>`:'';
+  const k=(icon,text,val,color,p,extra='')=>`<div class="kpi ${p?'is-partial':''}" style="--k:var(--${color})">${ic(icon)}<div><small>${text}${part(p)}</small><b>฿${fmt(val)}</b>${extra}</div></div>`;
+  $('cards').innerHTML=
+    k('receipt','รายได้จากใบเสร็จ'+label,t.bill,'inc',L.bills,sub(t.bill_unpaid,'ยังไม่ชำระ'))+
+    k('plus','รายได้อื่นๆ',t.other,'inc',L.entries,sub(t.other_unpaid,'ยังไม่ชำระ'))+
+    k('down','รายจ่าย',t.expense,'exp',L.entries)+
+    k('wallet','กำไร / ขาดทุนสุทธิ',t.net,t.net>=0?'primary':'exp',L.bills||L.entries,
+      t.unpaid>0?`<span class="kpi-sub">นับเฉพาะที่ได้รับเงินแล้ว ฿${fmt(t.net_paid)}</span>`:'');
+}
+
+// ---- monthly calendar ----
+async function loadMonth(){
+  const ym=iso(cur).slice(0,7);
+  $('title').textContent=`${MONTHS[cur.getMonth()]} ${cur.getFullYear()+543}`;
+  const j=await (await fetch('/api/acc/month?ym='+ym)).json();
+  cards(j.total,'เดือนนี้');
+  const first=cur.getDay(), n=new Date(cur.getFullYear(),cur.getMonth()+1,0).getDate(), today=iso(new Date());
+  let h='<div class="cal">'+DOW.map((d,i)=>`<div class="dow ${i?'':'sun'}">${d}</div>`).join('');
+  for(let i=0;i<first;i++) h+='<div class="cell empty"></div>';
+  for(let d=1;d<=n;d++){
+    const key=ym+'-'+String(d).padStart(2,'0'), t=j.days[key];
+    const cls=['cell',key===today?'today':'',key===sel?'sel':'',t?(t.net>=0?'pos':'neg'):''].join(' ');
+    h+=`<div class="${cls}" data-d="${key}"><div class="d"><span>${d}</span></div>`+(t?
+      (t.income?`<div class="inc">+${short(t.income)}</div>`:'')+(t.unpaid?`<div class="unp">ค้าง ${short(t.unpaid)}</div>`:'')+
+      (t.expense?`<div class="exp">−${short(t.expense)}</div>`:'')+
+      `<div class="net ${t.net>=0?'inc':'exp'}">= ${t.net>=0?'':'−'}${short(Math.abs(t.net))}</div>`:'')+'</div>';
+  }
+  $('main').innerHTML=h+`</div><div class="legend"><span><i class="dot" style="background:var(--inc)"></i>รายรับ</span>
+    <span><i class="dot" style="background:var(--unpaid)"></i>ค้าง = ยังไม่ชำระ</span>
+    <span><i class="dot" style="background:var(--exp)"></i>รายจ่าย</span><span><b>=</b> สุทธิของวัน</span><span>คลิกที่วันเพื่อดูรายละเอียดและเพิ่มรายการ</span></div>`;
+}
+
+// ---- one day: totals + entry form (side) and the day's bills / entries (under the calendar) ----
+async function loadDay(){
+  const j=await (await fetch('/api/acc/day?date='+sel)).json();
+  const incs=j.entries.filter(e=>e.type==='income');
+  const bi=j.bills.reduce((s,b)=>s+b.total,0), oi=incs.reduce((s,e)=>s+e.amount,0),
+        ex=j.entries.filter(e=>e.type==='expense').reduce((s,e)=>s+e.amount,0), net=bi+oi-ex;
+  const un=j.bills.filter(b=>!b.paid).reduce((s,b)=>s+b.total,0)+incs.filter(e=>!e.paid).reduce((s,e)=>s+e.amount,0);
+  const e=editing||{type:formType,date:sel,category:'',description:'',amount:'',id:'',paid:true};
+  $('side').innerHTML=`<div class="day-h"><h2>${thDate(sel)}</h2><span class="muted">${WD[new Date(sel+'T00:00').getDay()]}</span></div>
+   <div class="mini"><div><small>รายรับ</small><b class="inc">${fmt(bi+oi)}</b></div><div><small>รายจ่าย</small><b class="exp">${fmt(ex)}</b></div>
+     <div><small>สุทธิ</small><b class="${net>=0?'':'exp'}">${fmt(net)}</b></div></div>
+   ${un>0?`<div class="day-unpaid">${unpaidNote(un)}</div>`:''}
+   ${entryForm(e)}`;
+  $('dayList').innerHTML=`<div class="day-h"><h2>รายการวันที่ ${thDate(sel)}</h2></div><div class="day-cols"><div>
+   <div class="sec-t">${ic('receipt')} ใบเสร็จที่ออก (${j.bills.length})</div>`+
+   (j.bills.length?j.bills.map(b=>`<div class="li ${b.paid?'':'unpaid'}"><span class="plate sm ${b.plate?'':'none'}">${esc(b.plate)||'ไม่มีทะเบียน'}</span>
+     <div class="grow"><div class="t">${esc(b.customer)||'ไม่ระบุชื่อ'}</div><div class="s">เลขที่ ${esc(b.bill_no)}</div></div>
+     <div class="amt inc">฿${fmt(b.total)}</div>
+     <div class="acts">${payPill(b.paid,'bill:'+b.bill_no,b.can_edit)}<a class="btn btn-ghost btn-sm" target="_blank" href="${pdfUrl(b.pdf)}">${ic('file')} PDF</a>${b.can_edit?`
+       <a class="btn btn-ghost btn-sm" href="/?edit=${encodeURIComponent(b.bill_no)}">${ic('edit')} แก้ไข</a>
+       <button class="btn btn-danger btn-sm" data-delbill="${esc(b.bill_no)}" data-plate="${esc(b.plate||b.bill_no)}">${ic('trash')} ลบ</button>`:''}</div></div>`).join('')
+     :'<div class="empty-note">ไม่มีใบเสร็จในวันนี้</div>')+
+   `</div><div><div class="sec-t">${ic('list')} รายการที่บันทึกเอง (${j.entries.length})</div>`+
+   (j.entries.length?j.entries.map(x=>{ const inc=x.type==='income';
+     return `<div class="li ${inc&&!x.paid?'unpaid':''}"><span class="tag ${inc?'inc':'exp'}">${inc?'รายรับ':'รายจ่าย'}</span>
+     <div class="grow"><div class="t">${esc(x.description||'-')}</div><div class="s">${esc(x.category)}</div></div>
+     <div class="amt ${inc?'inc':'exp'}">${inc?'+':'−'}${fmt(x.amount)}</div>
+     <div class="acts">${inc?payPill(x.paid,'entry:'+x.id,x.can_edit):''}${x.can_edit?`<button class="btn btn-ghost btn-sm" data-edit="${esc(JSON.stringify(x))}">${ic('edit')} แก้ไข</button>
+       <button class="btn btn-danger btn-sm" data-del="${esc(x.id)}">${ic('trash')} ลบ</button>`:''}</div></div>`; }).join('')
+     :'<div class="empty-note">ยังไม่มีรายการ</div>')+'</div></div>';
+}
+function entryForm(e){   // sits at the top of the day panel so it never gets pushed down by long lists
+  return `<div class="form-card ${editing?'editing':''}" id="entryForm"><div class="sec-t" style="margin-top:0">${ic(editing?'edit':'plus')} ${editing?'แก้ไขรายการ':'เพิ่มรายรับ / รายจ่าย (ไม่ต้องออกบิล)'}</div>
+     <div class="seg full"><button class="i ${e.type==='income'?'on':''}" data-t="income">${ic('up')} รายรับ</button><button class="e ${e.type==='expense'?'on':''}" data-t="expense">${ic('down')} รายจ่าย</button></div>
+     <label class="field">วันที่<input type="date" id="f_date" value="${e.date}"></label>
+     <label class="field">หมวด<input id="f_cat" list="catlist" value="${esc(e.category)}" placeholder="เลือกหรือพิมพ์หมวด"><datalist id="catlist">${cats[e.type].map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
+     <label class="field">รายละเอียด<input id="f_desc" value="${esc(e.description)}"></label>
+     <label class="field">จำนวนเงิน (บาท)<input id="f_amt" type="number" step="0.01" min="0" value="${e.amount}" placeholder="0.00"></label>
+     ${e.type==='income'?`<label class="switch"><input type="checkbox" id="f_paid" ${e.paid===false?'':'checked'}><span class="track"></span>
+       <span>ได้รับเงินแล้ว<small>ปิดไว้ถ้ายังไม่ได้รับ (จะแสดงเป็นสีเทา "ยังไม่ชำระ")</small></span></label>`:''}
+     <div class="form-actions"><button class="btn btn-primary" id="save">${editing?'บันทึกการแก้ไข':'บันทึก'}</button>${editing?'<button class="btn btn-ghost" id="cancel">ยกเลิก</button>':''}</div></div>`;
+}
+
+// ---- summary for any date range: charts + categories, income split into paid / not paid yet ----
+function quick(q){
+  const n=new Date(), y=n.getFullYear(), m=n.getMonth();
+  const r={m0:[new Date(y,m,1),new Date(y,m+1,0)], m1:[new Date(y,m-1,1),new Date(y,m,0)], m3:[new Date(y,m-2,1),new Date(y,m+1,0)],
+           y0:[new Date(y,0,1),new Date(y,11,31)], y1:[new Date(y-1,0,1),new Date(y-1,11,31)]}[q];
+  $('rFrom').value=iso(r[0]); $('rTo').value=iso(r[1]);
+  document.querySelectorAll('[data-q]').forEach(b=>b.classList.toggle('on',b.dataset.q===q));
+}
+const openCats=new Set();   // categories whose list is open stay open when the page refreshes after a change
+let showTable=false;
+async function loadCat(){
+  if(!$('rFrom').value) quick('y0');
+  let a=$('rFrom').value, b=$('rTo').value; if(a>b) [a,b]=[b,a];
+  const res=await fetch(`/api/acc/summary?from=${a}&to=${b}`);
+  if(!res.ok){ $('cards').innerHTML='';
+    $('main').innerHTML=`<div class="empty-state">${ic('list')}โหลดสรุปไม่ได้<br><small>ถ้าเพิ่งอัปเดตโปรแกรม ให้กด stop.bat แล้วเปิดโปรแกรมใหม่</small></div>`; return; }
+  const j=await res.json();
+  SUM={...j,a,b}; cards(j.total,'ช่วงนี้');
+  const keys=Object.keys(j.series);
+  if(!keys.includes(catSel)) catSel=keys.sort((x,y)=>sTotal(y)-sTotal(x))[0]||'';
+  const t=j.total, unpaidN=j.income.reduce((s,g)=>s+g.unpaid_count,0);
+  $('main').innerHTML=`<div class="cat-top"><h2>สรุปรายรับ-รายจ่าย</h2><span class="muted">${thDate(a)} – ${thDate(b)} · ใบเสร็จ ${j.bill_count} ใบ</span></div>
+    ${t.unpaid>0?`<div class="unpaid-banner">${ic('clock')}<div><b>ยังไม่ชำระ ฿${fmt(t.unpaid)}</b> จาก ${unpaidN} รายการ
+       <small>แสดงเป็นสีเทาทุกที่ · กดที่ป้าย "ยังไม่ชำระ" ในรายการด้านล่างเมื่อได้รับเงินแล้ว</small></div></div>`:''}
+    <div class="chart-box"><div class="chart-h"><h3>รายรับ / รายจ่าย ${j.gran==='day'?'รายวัน':'รายเดือน'}</h3>
+      <div class="chart-legend"><span><i class="sw inc"></i>รายรับ ชำระแล้ว</span><span><i class="sw unpaid"></i>ยังไม่ชำระ</span><span><i class="sw exp"></i>รายจ่าย</span></div>
+      <button class="btn btn-ghost btn-sm" type="button" id="tblBtn">${ic('list')} ${showTable?'ซ่อนตาราง':'ดูเป็นตาราง'}</button></div>
+      <div id="chartTotal"></div><div id="tblTotal" ${showTable?'':'hidden'}></div>
+      ${j.gran==='month'?'<p class="muted chart-note">คลิกที่แท่งของเดือนเพื่อเปิดปฏิทินเดือนนั้น</p>':''}</div>
+    <div class="chart-box"><div class="chart-h"><h3 id="catTitle"></h3></div>
+      <div class="cat-chips" id="catChips"></div><div id="chartCat"></div></div>
+    <p class="muted chart-note">คลิกที่หมวดในตารางเพื่อดูรายการข้างใน และดูกราฟของหมวดนั้น</p>
+    <div class="cat-grid">${section('income','รายรับ','up','inc',j.income,t.income,t.unpaid)}${section('expense','รายจ่าย','down','exp',j.expense,t.expense)}</div>`;
+  drawCharts();
+}
+function section(kind,title,icon,color,groups,total,unpaid=0){
+  const pay=kind==='income', max=Math.max(1,...groups.map(g=>g.amount)), cols=pay?6:5;
+  const head=`<div class="cat-sec"><div class="sum-h" style="--k:var(--${color})">${ic(icon)}<h3>${title}</h3><b>฿${fmt(total)}</b></div>`+
+    (pay&&total>0?`<div class="sum-split"><span class="paid-part">${ic('check')} ชำระแล้ว ฿${fmt(total-unpaid)}</span>
+      <span class="unp-part">${ic('clock')} ยังไม่ชำระ ฿${fmt(unpaid)}</span></div>`:'');
+  if(!groups.length) return head+'<div class="empty-note">ไม่มีรายการในช่วงนี้</div></div>';
+  const bar=g=>pay?`<div class="sbar" style="width:${g.amount/max*100}%"><i class="p" style="flex:${g.amount-g.unpaid}"></i>${g.unpaid?`<i class="u" style="flex:${g.unpaid}"></i>`:''}</div>`
+                  :`<div class="sbar" style="width:${g.amount/max*100}%"><i style="flex:1;background:var(--exp)"></i></div>`;
+  const inner=g=>pay
+    ? `<table class="tbl recs">${g.records.map(r=>`<tr class="${r.paid?'':'unpaid'}"><td class="muted nowrap">${shortDate(r.date)}</td>
+        <td>${esc(r.desc)}${r.ref?`<small class="ref">${esc(r.ref)}</small>`:''}</td><td class="r amt nowrap">${fmt(r.amount)}</td>
+        <td class="r">${payPill(r.paid,r.key,r.can_edit)}</td></tr>`).join('')}</table>`
+    : `<table class="tbl">${g.items.map(i=>`<tr><td>${esc(i.desc)}</td><td class="r muted">${i.count} ครั้ง</td><td class="r">${fmt(i.amount)}</td></tr>`).join('')}</table>`;
+  return head+`<table class="tbl cat-tbl"><thead><tr><th>หมวด</th><th class="hide-sm"></th><th class="r">รายการ</th><th class="r">ยอดเงิน</th>${pay?'<th class="r">ยังไม่ชำระ</th>':''}<th class="r">%</th></tr></thead><tbody>`+
+    groups.map(g=>{ const key=kind+'|'+g.name, open=openCats.has(key);
+      return `<tr class="click ${open?'open':''}" data-cat="${esc(key)}"><td><span class="chev-s">${ic('chevron')}</span><b>${g.name==='รายได้จากใบเสร็จ'?ic('receipt')+' ':''}${esc(g.name)}</b></td>
+        <td class="hide-sm"><div class="bars">${bar(g)}</div></td>
+        <td class="r">${g.count}</td><td class="r"><b>${fmt(g.amount)}</b></td>
+        ${pay?`<td class="r ${g.unpaid?'unp-cell':'muted'}">${g.unpaid?`${fmt(g.unpaid)}<small>${g.unpaid_count} รายการ</small>`:'–'}</td>`:''}
+        <td class="r muted">${total?(g.amount/total*100).toFixed(1):0}%</td></tr>
+        <tr class="cat-items" ${open?'':'hidden'}><td colspan="${cols}">${inner(g)}</td></tr>`; }).join('')+
+    `</tbody></table></div>`;
+}
+
+// ---- bar charts (plain SVG); a bar can be a stack: paid (green) + not paid yet (grey) ----
+const TH_SHORT=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+const shortDate=s=>{ const [y,m,d]=s.split('-'); return `${+d} ${TH_SHORT[m-1]} ${String(+y+543).slice(2)}`; };   // 27 พ.ย. 69
+const SEC={income:['รายรับ','inc'], expense:['รายจ่าย','exp']};
+let SUM=null, catSel='';
+const sTotal=k=>Object.values(SUM.series[k]||{}).reduce((s,v)=>s+v,0);
+function periodsOf(){   // every bucket in the range, also the empty ones
+  const out=[], d=new Date(SUM.a+'T00:00'), end=new Date(SUM.b+'T00:00');
+  if(SUM.gran==='day') for(;d<=end;d.setDate(d.getDate()+1)) out.push(iso(d));
+  else for(d.setDate(1);d<=end;d.setMonth(d.getMonth()+1)) out.push(iso(d).slice(0,7));
+  return out;
+}
+function pLabel(p,long){
+  if(p.length===10) return long?thDate(p):String(+p.slice(8));
+  const y=+p.slice(0,4)+543, m=+p.slice(5)-1, multiYear=SUM.a.slice(0,4)!==SUM.b.slice(0,4);
+  return long?`${MONTHS[m]} ${y}`:TH_SHORT[m]+(multiYear?' '+String(y).slice(2):'');
+}
+const niceMax=v=>{ if(v<=0) return 100; const e=10**Math.floor(Math.log10(v)), f=v/e; return (f<=1?1:f<=2?2:f<=5?5:10)*e; };
+const barPath=(x,y,w,h)=>{ const r=Math.min(4,w/2,h); return h<=0?'':`M${x},${y+h}V${y+r}Q${x},${y} ${x+r},${y}H${x+w-r}Q${x+w},${y} ${x+w},${y+r}V${y+h}Z`; };
+// series: [{segs:[{cls:'f-inc'|'f-unpaid'|'f-hatch', values:[...]}, ...]}]  - segments stack from the bottom up
+function barChart(el,ps,series,tip,clickable){
+  const W=Math.max(320,el.clientWidth), H=270, L=64, R=10, T=12, B=34, pw=W-L-R, ph=H-T-B;
+  const stack=(se,i)=>se.segs.reduce((a,g)=>a+(g.values[i]||0),0);
+  const max=niceMax(Math.max(0,...ps.flatMap((p,i)=>series.map(se=>stack(se,i))))), n=ps.length, gw=pw/n;
+  const bw=Math.max(2,Math.min(30,(gw*0.72-(series.length-1)*2)/series.length));
+  const y=v=>T+ph-v/max*ph, every=Math.ceil(n/Math.floor(pw/46));
+  let s=`<svg width="${W}" height="${H}" class="chart" role="img"><defs><pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+    <rect width="7" height="7" class="f-exp"/><line x1="0" y1="0" x2="0" y2="7" class="hatch-line"/></pattern></defs>`;
+  for(let i=0;i<=4;i++){ const v=max*i/4; s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" class="${i?'grid':'axis'}"/><text x="${L-8}" y="${y(v)+5}" class="tick" text-anchor="end">${short(v)}</text>`; }
+  ps.forEach((p,i)=>{
+    const gx=L+i*gw, start=gx+(gw-(bw*series.length+(series.length-1)*2))/2;
+    series.forEach((se,k)=>{
+      const x=start+k*(bw+2), vals=se.segs.map(g=>g.values[i]||0), top=vals.reduce((t,v,j)=>v>0?j:t,-1);
+      let base=0, below=false;
+      vals.forEach((v,j)=>{ if(v<=0) return;
+        const yt=y(base+v), yb=y(base)-(below?2:0), h=yb-yt;          // 2px gap between stacked segments
+        if(h>0) s+= j===top ? `<path d="${barPath(x,yt,bw,h)}" class="${se.segs[j].cls}"/>`
+                            : `<rect x="${x}" y="${yt}" width="${bw}" height="${h}" class="${se.segs[j].cls}"/>`;
+        base+=v; below=true; });
+    });
+    if(i%every===0) s+=`<text x="${gx+gw/2}" y="${H-10}" class="tick" text-anchor="middle">${pLabel(p)}</text>`;
+    s+=`<rect x="${gx}" y="${T}" width="${gw}" height="${ph}" class="hit ${clickable?'go':''}" data-i="${i}"/>`;
+  });
+  el.innerHTML=s+'</svg>';
+  el.querySelectorAll('.hit').forEach(r=>{
+    r.onmousemove=e=>{ const t=$('tip'); t.innerHTML=tip(+r.dataset.i); t.hidden=false;
+      t.style.left=Math.min(innerWidth-t.offsetWidth-10,e.clientX+14)+'px'; t.style.top=(e.clientY+14)+'px'; };
+    r.onmouseleave=()=>$('tip').hidden=true;
+    if(clickable) r.onclick=()=>{ $('tip').hidden=true; const p=ps[+r.dataset.i]; cur=new Date(+p.slice(0,4),+p.slice(5)-1,1); sel=iso(cur); view='month'; load(); };
+  });
+}
+function drawCharts(){
+  if(!SUM||view!=='cat') return;
+  const ps=periodsOf(), at=(p,k)=>SUM.periods[p]?.[k]||0;
+  const inc=ps.map(p=>at(p,'income')), unp=ps.map(p=>at(p,'unpaid')), paid=inc.map((v,i)=>v-unp[i]), exp=ps.map(p=>at(p,'expense'));
+  const row=(c,l,v)=>`<div class="tip-r"><i class="sw ${c}"></i>${l}<b>฿${fmt(v)}</b></div>`;
+  barChart($('chartTotal'),ps,[{segs:[{cls:'f-inc',values:paid},{cls:'f-unpaid',values:unp}]},{segs:[{cls:'f-hatch',values:exp}]}],
+    i=>`<b>${pLabel(ps[i],1)}</b>${row('inc','รายรับ ชำระแล้ว',paid[i])}${unp[i]?row('unpaid','ยังไม่ชำระ',unp[i]):''}${row('exp','รายจ่าย',exp[i])}
+       <div class="tip-r">สุทธิ<b>฿${fmt(inc[i]-exp[i])}</b></div>`, SUM.gran==='month');
+  $('tblTotal').innerHTML=`<table class="tbl"><thead><tr><th>${SUM.gran==='day'?'วัน':'เดือน'}</th><th class="r">รายรับ</th><th class="r">ยังไม่ชำระ</th><th class="r">รายจ่าย</th><th class="r">สุทธิ</th></tr></thead><tbody>`+
+    ps.map((p,i)=>`<tr><td>${pLabel(p,1)}</td><td class="r inc">${fmt(inc[i])}</td><td class="r ${unp[i]?'unp-cell':'muted'}">${unp[i]?fmt(unp[i]):'–'}</td>
+      <td class="r exp">${fmt(exp[i])}</td><td class="r"><b>${fmt(inc[i]-exp[i])}</b></td></tr>`).join('')+
+    `</tbody><tfoot><tr><td>รวม</td><td class="r">${fmt(SUM.total.income)}</td><td class="r">${fmt(SUM.total.unpaid)}</td><td class="r">${fmt(SUM.total.expense)}</td><td class="r">${fmt(SUM.total.net)}</td></tr></tfoot></table>`;
+  // per-category chart
+  const order=['income','expense'], keys=Object.keys(SUM.series).sort((x,y)=>order.indexOf(x.split('|')[0])-order.indexOf(y.split('|')[0])||sTotal(y)-sTotal(x));
+  $('catChips').innerHTML=keys.map(k=>{ const [kind,name]=k.split('|');
+    return `<button type="button" class="cat-chip ${k===catSel?'on':''}" data-key="${esc(k)}"><i class="sw ${SEC[kind][1]}"></i>${esc(name)}<small>฿${fmt(sTotal(k))}</small></button>`; }).join('')
+    ||'<div class="empty-note">ไม่มีรายการในช่วงนี้</div>';
+  if(!catSel){ $('catTitle').textContent='แยกตามหมวด'; $('chartCat').innerHTML=''; return; }
+  const [kind,name]=catSel.split('|'), vals=ps.map(p=>SUM.series[catSel][p]||0);
+  $('catTitle').innerHTML=`แยกตามหมวด: <span class="${SEC[kind][1]}">${esc(name)}</span> <small class="muted">(${SEC[kind][0]})</small>`;
+  if(kind==='income'){
+    const u=ps.map(p=>(SUM.series_unpaid[catSel]||{})[p]||0), pd=vals.map((v,i)=>v-u[i]);
+    barChart($('chartCat'),ps,[{segs:[{cls:'f-inc',values:pd},{cls:'f-unpaid',values:u}]}],
+      i=>`<b>${pLabel(ps[i],1)}</b><div class="tip-r">${esc(name)}<b>฿${fmt(vals[i])}</b></div>${row('inc','ชำระแล้ว',pd[i])}${u[i]?row('unpaid','ยังไม่ชำระ',u[i]):''}`,false);
+  } else {
+    barChart($('chartCat'),ps,[{segs:[{cls:'f-hatch',values:vals}]}],i=>`<b>${pLabel(ps[i],1)}</b><div class="tip-r">${esc(name)}<b>฿${fmt(vals[i])}</b></div>`,false);
+  }
+}
+let rsz; addEventListener('resize',()=>{clearTimeout(rsz); rsz=setTimeout(drawCharts,150);});
+
+// ---- clicks ----
+document.addEventListener('click',async ev=>{
+  const el=ev.target.closest('[data-d],[data-t],[data-edit],[data-delbill],[data-del],#cancel,#save'); if(!el) return;
+  const ds=el.dataset;
+  if(ds.d){sel=ds.d; editing=null; document.querySelectorAll('.cell.sel').forEach(c=>c.classList.remove('sel')); el.classList.add('sel'); return loadDay();}
+  if(ds.t){formType=ds.t; if(editing) editing.type=formType; return loadDay();}
+  if(ds.edit){editing=JSON.parse(ds.edit); await loadDay(); return $('entryForm').scrollIntoView({behavior:'smooth',block:'center'});}
+  if(el.id==='cancel'){editing=null; return loadDay();}
+  if(ds.delbill){
+    if(!confirm(`ลบใบเสร็จ ${ds.plate} (เลขที่ ${ds.delbill}) ?\nไฟล์ PDF จะถูกย้ายไปที่โฟลเดอร์ backup/trash`)) return;
+    await fetch('/api/bill/'+encodeURIComponent(ds.delbill),{method:'DELETE'}); toast('ลบใบเสร็จแล้ว'); return load();
+  }
+  if(ds.del){ if(!confirm('ลบรายการนี้?')) return; await fetch('/api/acc/entry/'+ds.del,{method:'DELETE'}); editing=null; toast('ลบรายการแล้ว'); return load(); }
+  if(el.id==='save'){
+    const type=editing?editing.type:formType;
+    const body={id:editing?editing.id:'',type,date:$('f_date').value,category:$('f_cat').value,description:$('f_desc').value,amount:$('f_amt').value,
+                paid:type==='income'?$('f_paid').checked:true};
+    const r=await fetch('/api/acc/entry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json(); if(!r.ok){toast(j.error,'err');return;}
+    toast(editing?'บันทึกการแก้ไขแล้ว':'บันทึกรายการแล้ว','ok');
+    editing=null; sel=body.date;
+    const nd=new Date(sel+'T00:00'); cur=new Date(nd.getFullYear(),nd.getMonth(),1);
+    return load();
+  }
+});
+document.addEventListener('paid-changed',()=>{ editing=null; load(); });   // a status pill was clicked (common.js)
+const step=k=>{ cur=new Date(cur.getFullYear(),cur.getMonth()+k,1);
+  sel=iso(cur); editing=null; load(); };
+$('prev').onclick=()=>step(-1); $('next').onclick=()=>step(1);
+$('today').onclick=()=>{const n=new Date();cur=new Date(n.getFullYear(),n.getMonth(),1);sel=iso(n);editing=null;load();};
+$('vMonth').onclick=()=>{view='month';load();}; $('vCat').onclick=()=>{view='cat';load();};
+$('range').addEventListener('click',e=>{ const b=e.target.closest('[data-q]'); if(b){quick(b.dataset.q); loadCat();} });
+['rFrom','rTo'].forEach(id=>$(id).addEventListener('change',()=>{ document.querySelectorAll('[data-q]').forEach(b=>b.classList.remove('on')); loadCat(); }));
+$('main').addEventListener('click',e=>{
+  if(e.target.closest('#tblBtn')){ showTable=!showTable; $('tblTotal').hidden=!showTable;
+    e.target.closest('#tblBtn').innerHTML=ic('list')+(showTable?' ซ่อนตาราง':' ดูเป็นตาราง'); return; }
+  const chip=e.target.closest('[data-key]'); if(chip){ catSel=chip.dataset.key; return drawCharts(); }
+  const r=e.target.closest('[data-cat]'); if(!r) return;   // open / close a category's list + show its graph
+  const items=r.nextElementSibling;
+  if(items&&items.classList.contains('cat-items')){ r.classList.toggle('open'); items.hidden=!r.classList.contains('open');
+    r.classList.contains('open')?openCats.add(r.dataset.cat):openCats.delete(r.dataset.cat); }
+  if(SUM.series[r.dataset.cat]){ catSel=r.dataset.cat; drawCharts(); }
+});
+let LIM=null;
+Promise.all([AUTH,fetch('/api/acc/categories').then(r=>r.json())]).then(([a,c])=>{LIM=a.limited;cats=c;load();});
+</script>
+{% endblock %}
